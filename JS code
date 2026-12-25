@@ -1,0 +1,478 @@
+(() => {
+  'use strict';
+
+  /* ---------- Constants ---------- */
+  const CATEGORIES = {
+    income: ['Salary', 'Business', 'Gifts', 'Investments', 'Other'],
+    expense: ['Food', 'Transport', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Education', 'Other']
+  };
+
+  const CATEGORY_COLORS = {
+    Food: '#EF4444', Shopping: '#A855F7', Bills: '#3B82F6', Transport: '#F97316',
+    Education: '#22C55E', Health: '#EAB308', Entertainment: '#14B8A6', Other: '#94A3B8'
+  };
+
+  const STORAGE_KEYS = { transactions: 'ledger_transactions', budgets: 'ledger_budgets', theme: 'ledger_theme' };
+
+  /* ---------- State ---------- */
+  let transactions = [];
+  let budgets = {}; // { "2026-09": 15000 }
+  let currentType = 'expense';
+
+  /* ---------- Elements ---------- */
+  const el = (id) => document.getElementById(id);
+  const categoryInput = el('category');
+  const descriptionInput = el('description');
+  const amountInput = el('amount');
+  const dateInput = el('date');
+  const form = el('transactionForm');
+  const submitBtn = el('submitBtn');
+
+  const monthSelector = el('monthSelector');
+  const searchInput = el('searchInput');
+  const typeFilter = el('typeFilter');
+  const categoryFilter = el('categoryFilter');
+  const historyBody = el('historyBody');
+  const historyEmptyNote = el('historyEmptyNote');
+
+  const modalOverlay = el('modalOverlay');
+  const modalConfirm = el('modalConfirm');
+  const modalCancel = el('modalCancel');
+
+  const budgetInput = el('budgetInput');
+  const toastContainer = el('toastContainer');
+
+  let pendingDeleteId = null;
+
+  /* ---------- Storage ---------- */
+  function loadTransactions() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.transactions);
+      transactions = raw ? JSON.parse(raw) : [];
+    } catch (e) { transactions = []; }
+  }
+  function saveTransactions() {
+    try { localStorage.setItem(STORAGE_KEYS.transactions, JSON.stringify(transactions)); }
+    catch (e) { showToast('Could not save — storage unavailable.', 'warn'); }
+  }
+  function loadBudgets() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.budgets);
+      budgets = raw ? JSON.parse(raw) : {};
+    } catch (e) { budgets = {}; }
+  }
+  function saveBudgets() {
+    try { localStorage.setItem(STORAGE_KEYS.budgets, JSON.stringify(budgets)); } catch (e) {}
+  }
+  function loadTheme() {
+    let theme = 'light';
+    try { theme = localStorage.getItem(STORAGE_KEYS.theme) || 'light'; } catch (e) {}
+    applyTheme(theme);
+  }
+
+  /* ---------- Theme ---------- */
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem(STORAGE_KEYS.theme, theme); } catch (e) {}
+  }
+  function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme');
+    applyTheme(current === 'dark' ? 'light' : 'dark');
+  }
+  el('themeToggle').addEventListener('click', toggleTheme);
+
+  /* ---------- Category dropdown ---------- */
+  function populateCategoryDropdown() {
+    categoryInput.innerHTML = '';
+    CATEGORIES[currentType].forEach((cat) => {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      opt.textContent = cat;
+      categoryInput.appendChild(opt);
+    });
+  }
+  function populateCategoryFilter() {
+    const allCats = [...new Set([...CATEGORIES.income, ...CATEGORIES.expense])].sort();
+    categoryFilter.innerHTML = '<option value="all">All Categories</option>';
+    allCats.forEach((cat) => {
+      const opt = document.createElement('option');
+      opt.value = cat; opt.textContent = cat;
+      categoryFilter.appendChild(opt);
+    });
+  }
+
+  function populateMonthDropdown() {
+    const monthsSet = new Set(transactions.map((t) => t.date.slice(0, 7)));
+    monthsSet.add(todayISO().slice(0, 7));
+    const months = [...monthsSet].sort().reverse();
+    monthSelector.innerHTML = '';
+    months.forEach((m) => {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = monthLabel(m);
+      monthSelector.appendChild(opt);
+    });
+    monthSelector.value = todayISO().slice(0, 7);
+  }
+
+  document.querySelectorAll('.segment').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.segment').forEach((b) => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
+      btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
+      currentType = btn.dataset.type;
+      populateCategoryDropdown();
+    });
+  });
+
+  /* ---------- Add transaction ---------- */
+  function handleAddTransaction(e) {
+    e.preventDefault();
+    if (!descriptionInput.value.trim() || !amountInput.value || !dateInput.value) {
+      showToast('Please fill in every field.', 'warn');
+      return;
+    }
+    const amountVal = parseFloat(amountInput.value);
+    if (isNaN(amountVal) || amountVal <= 0) {
+      showToast('Enter a valid amount.', 'warn');
+      return;
+    }
+    const transaction = {
+      id: Date.now().toString(),
+      type: currentType,
+      category: categoryInput.value,
+      description: descriptionInput.value.trim(),
+      amount: amountVal,
+      date: dateInput.value
+    };
+    transactions.push(transaction);
+    saveTransactions();
+
+    const descVal = descriptionInput.value;
+    form.reset();
+    populateCategoryDropdown();
+    dateInput.value = todayISO();
+    populateMonthDropdown();
+    monthSelector.value = transaction.date.slice(0, 7);
+    renderAll();
+    showToast(`${currentType === 'income' ? 'Income' : 'Expense'} of ${formatCurrency(amountVal)} added.`, 'success');
+  }
+  form.addEventListener('submit', handleAddTransaction);
+
+  function todayISO() { return new Date().toISOString().slice(0, 10); }
+
+  /* ---------- Delete transaction ---------- */
+  function deleteTransaction(id) {
+    pendingDeleteId = id;
+    modalOverlay.hidden = false;
+  }
+  function performDelete(id) {
+    transactions = transactions.filter((t) => t.id !== id);
+    saveTransactions();
+    populateMonthDropdown();
+    renderAll();
+    showToast('Transaction deleted.', 'warn');
+  }
+  modalConfirm.addEventListener('click', () => {
+    if (pendingDeleteId) performDelete(pendingDeleteId);
+    pendingDeleteId = null;
+    modalOverlay.hidden = true;
+  });
+  modalCancel.addEventListener('click', () => { pendingDeleteId = null; modalOverlay.hidden = true; });
+  modalOverlay.addEventListener('click', (e) => { if (e.target === modalOverlay) { modalOverlay.hidden = true; pendingDeleteId = null; } });
+
+  /* ---------- Totals ---------- */
+  function calculateTotals(list) {
+    let income = 0, expense = 0;
+    list.forEach((t) => (t.type === 'income' ? (income += t.amount) : (expense += t.amount)));
+    return { income, expense, balance: income - expense };
+  }
+
+  function formatCurrency(n) {
+    const sign = n < 0 ? '-' : '';
+    return `${sign}₹${Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  /* ---------- Count-up animation ---------- */
+  function animateValue(elNode, target) {
+    const start = parseFloat(elNode.dataset.count) || 0;
+    const duration = 500;
+    const startTime = performance.now();
+    function step(now) {
+      const progress = Math.min((now - startTime) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = start + (target - start) * eased;
+      elNode.textContent = formatCurrency(current);
+      if (progress < 1) requestAnimationFrame(step);
+      else elNode.dataset.count = target;
+    }
+    requestAnimationFrame(step);
+  }
+
+  /* ---------- Render: summary cards ---------- */
+  function renderSummaryCards() {
+    const totals = calculateTotals(transactions);
+    animateValue(el('totalIncome'), totals.income);
+    animateValue(el('totalExpense'), totals.expense);
+    animateValue(el('totalBalance'), totals.balance);
+  }
+
+  /* ---------- Render: monthly summary + donut ---------- */
+  function currentMonthKey() { return monthSelector.value || todayISO().slice(0, 7); }
+
+  function renderMonthlySummary() {
+    const monthKey = currentMonthKey();
+    const monthTx = transactions.filter((t) => t.date.slice(0, 7) === monthKey);
+    const totals = calculateTotals(monthTx);
+
+    el('monthIncome').textContent = formatCurrency(totals.income);
+    el('monthExpense').textContent = formatCurrency(totals.expense);
+    el('monthNet').textContent = formatCurrency(totals.balance);
+
+    renderPieChart(monthTx, totals.expense);
+    renderBudgetBar(monthKey, totals.expense);
+    budgetInput.value = budgets[monthKey] || '';
+  }
+
+  function renderPieChart(monthTx, totalExpense) {
+    const segmentsGroup = el('donutSegments');
+    const legend = el('categoryLegend');
+    const barList = el('categoryBars');
+    const emptyNote = el('donutEmptyNote');
+    segmentsGroup.innerHTML = '';
+    legend.innerHTML = '';
+    barList.innerHTML = '';
+    el('donutCenterValue').textContent = formatCurrency(totalExpense);
+
+    if (totalExpense <= 0) {
+      emptyNote.hidden = false;
+      return;
+    }
+    emptyNote.hidden = true;
+
+    const byCategory = {};
+    monthTx.filter((t) => t.type === 'expense').forEach((t) => {
+      byCategory[t.category] = (byCategory[t.category] || 0) + t.amount;
+    });
+
+    const entries = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
+    const maxAmt = entries[0][1];
+    const cx = 100, cy = 100, r = 70;
+    const circumference = 2 * Math.PI * r;
+    let cumulative = 0;
+
+    entries.forEach(([cat, amt]) => {
+      const fraction = amt / totalExpense;
+      const pct = Math.round(fraction * 100);
+      const color = CATEGORY_COLORS[cat] || '#94A3B8';
+      const dash = fraction * circumference;
+
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', cx);
+      circle.setAttribute('cy', cy);
+      circle.setAttribute('r', r);
+      circle.setAttribute('fill', 'none');
+      circle.setAttribute('stroke', color);
+      circle.setAttribute('stroke-width', '26');
+      circle.setAttribute('stroke-dasharray', `${dash} ${circumference - dash}`);
+      circle.setAttribute('stroke-dashoffset', -cumulative);
+      segmentsGroup.appendChild(circle);
+      cumulative += dash;
+
+      const li = document.createElement('li');
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = color;
+      li.appendChild(swatch);
+      li.appendChild(document.createTextNode(`${cat} (${pct}%)`));
+      legend.appendChild(li);
+
+      const barRow = document.createElement('li');
+      barRow.className = 'bar-row';
+      const catSpan = document.createElement('span');
+      catSpan.className = 'bar-cat';
+      catSpan.textContent = cat;
+      const trackDiv = document.createElement('div');
+      trackDiv.className = 'bar-track';
+      const fillDiv = document.createElement('div');
+      fillDiv.className = 'bar-fill';
+      fillDiv.style.width = `${(amt / maxAmt) * 100}%`;
+      fillDiv.style.background = color;
+      trackDiv.appendChild(fillDiv);
+      const amtSpan = document.createElement('span');
+      amtSpan.className = 'bar-amt';
+      amtSpan.textContent = formatCurrency(amt);
+      barRow.append(catSpan, trackDiv, amtSpan);
+      barList.appendChild(barRow);
+    });
+  }
+
+  function renderBudgetBar(monthKey, spent) {
+    const goal = budgets[monthKey];
+    const fill = el('budgetProgressFill');
+    const caption = el('budgetCaption');
+    const wrap = el('budgetProgressWrap');
+
+    if (!goal || goal <= 0) {
+      fill.style.width = '0%';
+      caption.textContent = 'No budget set for this month.';
+      wrap.setAttribute('aria-valuenow', '0');
+      return;
+    }
+    const pct = Math.min((spent / goal) * 100, 100);
+    fill.style.width = `${pct}%`;
+    wrap.setAttribute('aria-valuenow', String(Math.round(pct)));
+
+    let statusText = 'on track.';
+    let color = 'var(--income)';
+    if (pct >= 100) { color = 'var(--expense)'; statusText = 'budget exceeded!'; }
+    else if (pct >= 75) { color = 'var(--amber)'; statusText = 'getting close.'; }
+    fill.style.background = color;
+
+    caption.textContent = `${formatCurrency(spent)} of ${formatCurrency(goal)} spent (${Math.round(pct)}%) — ${statusText}`;
+  }
+
+  /* ---------- Budget goal input ---------- */
+  function saveBudgetFromInput() {
+    const monthKey = currentMonthKey();
+    const val = parseFloat(budgetInput.value);
+    if (!isNaN(val) && val > 0) {
+      budgets[monthKey] = val;
+      saveBudgets();
+      renderMonthlySummary();
+      showToast('Budget goal saved.', 'success');
+    } else if (budgetInput.value === '') {
+      delete budgets[monthKey];
+      saveBudgets();
+      renderMonthlySummary();
+    }
+  }
+  budgetInput.addEventListener('change', saveBudgetFromInput);
+
+  function monthLabel(monthKey) {
+    const [y, m] = monthKey.split('-');
+    return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }
+
+  /* ---------- Render: history table ---------- */
+  function renderTransactions() {
+    const search = searchInput.value.trim().toLowerCase();
+    const typeVal = typeFilter.value;
+    const catVal = categoryFilter.value;
+
+    let filtered = transactions.filter((t) => {
+      if (typeVal !== 'all' && t.type !== typeVal) return false;
+      if (catVal !== 'all' && t.category !== catVal) return false;
+      if (search && !t.description.toLowerCase().includes(search)) return false;
+      return true;
+    });
+
+    filtered.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : Number(b.id) - Number(a.id)));
+
+    historyBody.innerHTML = '';
+    historyEmptyNote.hidden = filtered.length !== 0;
+
+    filtered.forEach((t) => {
+      const tr = document.createElement('tr');
+
+      const dateTd = document.createElement('td');
+      dateTd.textContent = formatDate(t.date);
+
+      const descTd = document.createElement('td');
+      descTd.textContent = t.description;
+
+      const catTd = document.createElement('td');
+      catTd.textContent = t.category;
+
+      const typeTd = document.createElement('td');
+      const pill = document.createElement('span');
+      pill.className = `type-pill ${t.type}`;
+      pill.textContent = t.type === 'income' ? 'Income' : 'Expense';
+      typeTd.appendChild(pill);
+
+      const amountTd = document.createElement('td');
+      amountTd.className = 'amount-cell';
+      amountTd.style.color = t.type === 'income' ? 'var(--income)' : 'var(--expense)';
+      amountTd.textContent = `${t.type === 'income' ? '+' : '-'}${formatCurrency(t.amount)}`;
+
+      const actionTd = document.createElement('td');
+      const delBtn = document.createElement('button');
+      delBtn.className = 'row-delete';
+      delBtn.setAttribute('aria-label', `Delete ${t.description}`);
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', () => {
+        el('modalBody').textContent = `Delete "${t.description}"? This cannot be undone.`;
+        deleteTransaction(t.id);
+      });
+      actionTd.appendChild(delBtn);
+
+      tr.append(dateTd, descTd, catTd, typeTd, amountTd, actionTd);
+      historyBody.appendChild(tr);
+    });
+  }
+
+  function formatDate(iso) {
+    const d = new Date(iso + 'T00:00:00');
+    return d.toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  [searchInput, typeFilter, categoryFilter].forEach((elm) => elm.addEventListener('input', renderTransactions));
+  monthSelector.addEventListener('change', renderMonthlySummary);
+
+  /* ---------- CSV export ---------- */
+  function exportCSV() {
+    if (transactions.length === 0) {
+      showToast('Nothing to export yet.', 'warn');
+      return;
+    }
+    const header = ['Date', 'Description', 'Category', 'Type', 'Amount'];
+    const rows = transactions.map((t) => [t.date, `"${t.description.replace(/"/g, '""')}"`, t.category, t.type, t.amount]);
+    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `expense-tracker-${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast('CSV exported.', 'success');
+  }
+  el('exportCsvBtn').addEventListener('click', exportCSV);
+
+  /* ---------- Toasts ---------- */
+  function showToast(message, kind) {
+    const toast = document.createElement('div');
+    toast.className = `toast ${kind === 'warn' ? 'warn' : 'success'}`;
+    toast.textContent = message;
+    toastContainer.appendChild(toast);
+    setTimeout(() => {
+      toast.style.transition = 'opacity 0.25s ease';
+      toast.style.opacity = '0';
+      setTimeout(() => toast.remove(), 250);
+    }, 2800);
+  }
+
+  /* ---------- Render all ---------- */
+  function renderAll() {
+    renderSummaryCards();
+    renderMonthlySummary();
+    renderTransactions();
+  }
+
+  /* ---------- Init ---------- */
+  function init() {
+    loadTheme();
+    loadTransactions();
+    loadBudgets();
+    saveTransactions();
+
+    populateCategoryDropdown();
+    populateCategoryFilter();
+    populateMonthDropdown();
+    dateInput.value = todayISO();
+
+    renderAll();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+
