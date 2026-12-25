@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Personal Expense Tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="app-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-emoji">💰</span>
+      <div>
+        <h1>Personal Expense Tracker</h1>
+        <p class="brand-sub">Record, categorize and visualize your daily income &amp; expenses</p>
+      </div>
+    </div>
+    <button id="themeToggle" class="theme-toggle" aria-label="Switch between light and dark theme" title="Toggle theme">
+      <span class="icon-moon">🌙</span>
+      <span class="icon-sun">☀️</span>
+    </button>
+  </div>
+</header>
+
+<main class="app-main">
+
+  <!-- Summary Cards -->
+  <section class="summary-cards" aria-label="Totals overview">
+    <div class="card income-card">
+      <div class="card-top">
+        <span class="card-label">TOTAL INCOME</span>
+        <span class="card-icon">📈</span>
+      </div>
+      <span class="card-value" id="totalIncome" data-count="0">₹0.00</span>
+    </div>
+    <div class="card expense-card">
+      <div class="card-top">
+        <span class="card-label">TOTAL EXPENSE</span>
+        <span class="card-icon">📉</span>
+      </div>
+      <span class="card-value" id="totalExpense" data-count="0">₹0.00</span>
+    </div>
+    <div class="card balance-card">
+      <div class="card-top">
+        <span class="card-label">BALANCE</span>
+        <span class="card-icon">🏦</span>
+      </div>
+      <span class="card-value" id="totalBalance" data-count="0">₹0.00</span>
+    </div>
+  </section>
+
+  <!-- Add Transaction -->
+  <section class="panel form-panel" aria-labelledby="formHeading">
+    <h2 id="formHeading"><span class="head-icon">➕</span> Add Transaction</h2>
+
+    <form id="transactionForm" novalidate>
+      <div class="form-row">
+        <div class="field">
+          <label>Type</label>
+          <div class="segmented" role="tablist" aria-label="Transaction type">
+            <button type="button" class="segment" data-type="income" role="tab" aria-selected="false">Income</button>
+            <button type="button" class="segment active" data-type="expense" role="tab" aria-selected="true">Expense</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="category">Category</label>
+          <select id="category" required></select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="field">
+          <label for="description">Description</label>
+          <input type="text" id="description" placeholder="e.g. Grocery shopping" required maxlength="60">
+        </div>
+        <div class="field">
+          <label for="amount">Amount (₹)</label>
+          <div class="amount-wrap">
+            <span class="amount-prefix">₹</span>
+            <input type="number" id="amount" min="0.01" step="0.01" placeholder="0.00" required>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="field">
+          <label for="date">Date</label>
+          <input type="date" id="date" required>
+        </div>
+        <div class="field field-submit">
+          <button type="submit" class="btn-primary" id="submitBtn">+ Add Transaction</button>
+        </div>
+      </div>
+    </form>
+  </section>
+
+  <!-- Monthly Summary -->
+  <section class="panel summary-panel" aria-labelledby="summaryHeading">
+    <div class="panel-head">
+      <h2 id="summaryHeading"><span class="head-icon">📅</span> Monthly Summary</h2>
+      <select id="monthSelector" aria-label="Select month"></select>
+    </div>
+
+    <div class="month-totals">
+      <div><span class="mt-label">Income</span><span class="mt-value mt-income" id="monthIncome">₹0.00</span></div>
+      <div><span class="mt-label">Expense</span><span class="mt-value mt-expense" id="monthExpense">₹0.00</span></div>
+      <div><span class="mt-label">Net</span><span class="mt-value" id="monthNet">₹0.00</span></div>
+    </div>
+
+    <div class="summary-body">
+      <div class="donut-wrap">
+        <svg id="donutChart" viewBox="0 0 200 200" width="180" height="180" aria-hidden="true">
+          <circle cx="100" cy="100" r="70" fill="none" stroke="var(--track)" stroke-width="26"/>
+          <g id="donutSegments" transform="rotate(-90 100 100)"></g>
+        </svg>
+        <div class="donut-center">
+          <span class="donut-center-value" id="donutCenterValue">₹0.00</span>
+        </div>
+      </div>
+
+      <div class="chart-side">
+        <ul class="legend" id="categoryLegend"></ul>
+        <ul class="bar-list" id="categoryBars"></ul>
+      </div>
+    </div>
+    <p class="empty-note" id="donutEmptyNote" hidden>No expenses recorded for this month yet.</p>
+
+    <div class="budget-block">
+      <div class="budget-block-head">
+        <h3><span class="head-icon-sm">🎯</span> Monthly Budget Goal (₹)</h3>
+        <input type="number" id="budgetInput" min="0" step="0.01" placeholder="0.00">
+      </div>
+      <div class="budget-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budgetProgressWrap">
+        <div class="budget-bar-fill" id="budgetProgressFill"></div>
+      </div>
+      <p class="budget-caption" id="budgetCaption">No budget set for this month.</p>
+    </div>
+  </section>
+
+  <!-- Transaction History -->
+  <section class="panel history-panel" aria-labelledby="historyHeading">
+    <div class="panel-head">
+      <h2 id="historyHeading"><span class="head-icon">📋</span> Transaction History</h2>
+      <div class="filters">
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input type="search" id="searchInput" placeholder="Search description…" aria-label="Search transactions">
+        </div>
+        <select id="typeFilter" aria-label="Filter by type">
+          <option value="all">All</option>
+          <option value="income">Income</option>
+          <option value="expense">Expense</option>
+        </select>
+        <select id="categoryFilter" aria-label="Filter by category">
+          <option value="all">All Categories</option>
+        </select>
+        <button type="button" class="btn-export" id="exportCsvBtn">⬇ Export CSV</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>DATE</th>
+            <th>DESCRIPTION</th>
+            <th>CATEGORY</th>
+            <th>TYPE</th>
+            <th class="col-amount">AMOUNT</th>
+            <th class="col-action"></th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+      <p class="empty-note" id="historyEmptyNote" hidden>No transactions match your filters.</p>
+    </div>
+  </section>
+
+  <footer class="app-footer">Built with HTML, CSS &amp; JavaScript · Data is saved locally in your browser</footer>
+
+</main>
+
+<!-- Confirm modal -->
+<div class="modal-overlay" id="modalOverlay" hidden>
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h3 id="modalTitle">Delete this transaction?</h3>
+    <p id="modalBody">This cannot be undone.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="modalCancel">Cancel</button>
+      <button type="button" class="btn-danger" id="modalConfirm">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast container -->
+<div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+<script src="script.js"></script>
+</body>
+</html>
+
